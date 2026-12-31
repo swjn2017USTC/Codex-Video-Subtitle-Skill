@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; media-src 'self' file:; script-src 'unsafe-inline'; img-src 'self' file:">
+<title>@TITLE@ · @YEAR@　观影索引</title>
+<style>
+:root{color-scheme:dark;--gold:#ffda88;--mint:#aef1d7;--fog:#bfdeff;--cream:#fff4df;--dim:#a3b2c0;--rule:#ffffff1c;--back:#12181e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--back);color:var(--cream);font:15px/1.5 system-ui,"PingFang SC",sans-serif}
+main{height:100vh;height:100dvh;display:grid;grid-template-columns:minmax(0,1.75fr) minmax(380px,1fr)}
+article,aside{min-height:0;min-width:0;display:flex;flex-direction:column}
+article{background:#080d11;padding:0 26px}
+header,footer,nav,.line{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{padding:18px 0 16px;color:var(--dim);font-size:13px}
+h1{margin:0;font:600 26px/1.25 'Songti SC','STSong',serif;color:var(--cream);letter-spacing:2px}
+.year{color:var(--gold);font-size:14px;font-weight:500;letter-spacing:1px;font-variant-numeric:tabular-nums}
+.right{margin-left:auto}
+video{width:100%;min-height:0;flex:1;object-fit:contain;display:block;background:#000}
+footer{font-size:13px;color:var(--dim);padding:16px 0 20px}
+aside{border-left:1px solid var(--rule)}
+.search{padding:20px 20px 0}
+input{display:block;width:100%;border:1px solid #49545f;border-radius:8px;font:inherit;padding:9px 12px;color:var(--cream);background:#0c1117}
+input::placeholder{color:var(--dim)}
+button,a{font:inherit;color:inherit;border:0;cursor:pointer;background:none;padding:0;text-align:left;text-decoration:none}
+:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
+:is(a,footer button):hover{color:var(--gold)}
+nav{gap:6px 18px;border-bottom:1px solid var(--rule);padding:0 20px}
+nav button{padding:14px 0 11px;border-bottom:2px solid transparent;font-size:14px;color:var(--dim)}
+nav button[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
+.line{padding:9px 20px;color:var(--dim);font-size:12px;background:#1b232c}
+.line button{color:var(--mint)}
+#list{overflow:auto;overscroll-behavior:contain;scrollbar-color:#4a5965 transparent}
+.row{display:block;padding:14px 22px;width:100%;border-bottom:1px solid var(--rule);border-left:3px solid transparent;line-height:1.45;overflow-wrap:anywhere}
+.row:hover{background:#1c252d}
+.row[aria-current=true]{background:#24313a;border-left-color:var(--gold)}
+.row span{display:block;white-space:pre-line}
+.row .meta{font-size:12px;color:var(--dim);margin-bottom:5px;letter-spacing:.35px;font-variant-numeric:tabular-nums}
+.zh{font-weight:500;font-size:16px}
+.ru{font-size:14px;color:var(--fog);margin-top:3px}
+.note .zh{color:var(--mint)}
+.screen .zh{color:var(--gold);font:600 17px/1.5 'Songti SC',serif}
+.why,.explain,#empty{font-size:13px;margin-top:7px;color:#cfdadf}
+.why{color:#efb696}
+#empty{padding:18px}
+#notice{color:#ffc3ae}
+@media(max-width:800px){main{grid-template-columns:1fr;grid-template-rows:min(46vh,78vw) 1fr}article{padding:0 12px}header{padding:8px 0}h1{font-size:20px}footer{padding:6px 0;font-size:12px}.search{padding:10px 14px 0}nav{padding:0 14px;gap:5px 15px}nav button{padding:9px 0}.row{padding:12px 14px}.line{padding:7px 14px}.mobilehide{display:none}}
+</style>
+<main>
+<article>
+<header><h1>@TITLE@</h1><span class="year">@YEAR@</span><span class="right">观影索引</span>@REVIEW@</header>
+<video id="movie" playsinline controls preload="metadata"></video>
+<div hidden id="notice">请将本页与原名 MP4 放在同一文件夹，使用本地浏览器打开。</div>
+<footer><button id="repeat">回退 5 秒</button><button id="speed">速度 1×</button><span class="right mobilehide">点击字幕可提前 1 秒回看</span><a href="@VIDEO@">打开 MP4 ↗</a></footer>
+</article>
+<aside>
+<div class="search"><input type="search" id="q" placeholder="查中文、原文、编号或译注" aria-label="全文检索" autocomplete="off"></div>
+<nav aria-label="筛选字幕">
+<button data-mode="all" aria-pressed="true">全片</button>
+<button data-mode="dialogue">对白</button><button data-mode="screen">画面</button>
+<button data-mode="note">译注</button><button data-mode="doubt">存疑</button><button data-mode="extra">未采用</button>
+</nav>
+<div class="line"><span id="count" aria-live="polite"></span><button id="locate" class="right">跟到当前画面 ↓</button></div>
+<div id="list"></div>
+</aside>
+</main>
+<script>
+'use strict';
+const rows=@DATA@, $=s=>document.querySelector(s), film=$('#movie'), list=$('#list'), q=$('#q');
+const kinds={dialogue:'对白',screen:'画面',note:'译注',extra:'未上屏'};
+const clock=ms=>[ms/3600000,ms/60000%60,ms/1000%60].map(n=>String(Math.floor(n)).padStart(2,'0')).join(':');
+const keys=rows.map(r=>(clock(r[0])+' '+r.slice(2).join(' ')).toLowerCase());
+let shown=[], cursor=-1, mode='all', active=[], following=false;
+function seek(ms){
+  if(film.readyState===0){film.addEventListener('loadedmetadata',()=>seek(ms),{once:true});return;}
+  film.currentTime=Math.max(0,ms/1000-1);
+  film.play().catch(()=>{});
+}
+function render(){
+  const query=q.value.trim().toLowerCase();
+  const batch=document.createDocumentFragment();
+  shown=[];active=[];cursor=-1;following=false;
+  rows.forEach((r,i)=>{
+    const [start,end,id,kind,zh,ru,doubt,explanation]=r;
+    if(mode==='all'?kind==='extra':mode==='doubt'?!doubt||kind==='extra':mode!==kind)return;
+    if(query&&!keys[i].includes(query))return;
+    const row=document.createElement('button');row.className='row '+kind;
+    row.onclick=()=>seek(start);
+    function append(c,t){if(t){const s=document.createElement('span');s.className=c;s.textContent=t;row.append(s);}}
+    append('meta',clock(start)+'　'+kinds[kind]+' · '+id);
+    append('zh',zh);append('ru',ru);append('explain',explanation);
+    append('why',doubt);batch.append(row);shown.push([row,start,end]);
+  });
+  if(!shown.length){const p=document.createElement('p');p.id='empty';p.textContent='当前分类中没有匹配内容。';batch.append(p);}
+  $('#count').textContent=shown.length+' 条'+(mode==='extra'?'　含重复识别与弱线索':'');
+  list.replaceChildren(batch);list.scrollTop=0;sync();
+}
+function sync(){
+  const t=film.currentTime*1000;
+  let lo=0,hi=shown.length;
+  while(lo<hi){const mid=(lo+hi)>>1;if(shown[mid][1]<=t)lo=mid+1;else hi=mid;}
+  const index=Math.max(0,lo-1);
+  active.forEach(x=>x.removeAttribute('aria-current'));active=[];
+  for(let n=index;n>=Math.max(0,index-8)&&shown[n];n--){
+    const [el,start,end]=shown[n];
+    if(start<=t&&t<end){el.setAttribute('aria-current','true');active.push(el);}
+  }
+  if(following&&index!==cursor&&shown.length){
+    const el=shown[index][0];
+    list.scrollTop+=el.getBoundingClientRect().top-list.getBoundingClientRect().top-list.clientHeight*.27;
+  }
+  cursor=index;
+}
+film.onerror=()=>{$('#notice').hidden=false;};
+film.src='@VIDEO@';film.ontimeupdate=sync;
+const buttons=[...document.querySelectorAll('nav button')];
+buttons.forEach(b=>b.onclick=()=>{mode=b.dataset.mode;buttons.forEach(k=>k.setAttribute('aria-pressed',String(b===k)));render();});
+q.oninput=render;
+$('#repeat').onclick=()=>{film.currentTime=Math.max(0,film.currentTime-5);};
+$('#speed').onclick=e=>{const rates=[1,.85,.75,1.25];film.playbackRate=rates[(rates.indexOf(film.playbackRate)+1)%rates.length];e.target.textContent='速度 '+film.playbackRate+'×';};
+$('#locate').onclick=()=>{q.value='';buttons[0].click();following=true;cursor=-1;sync();};
+['wheel','touchstart','pointerdown'].forEach(k=>list.addEventListener(k,()=>{following=false;},{passive:true}));
+render();following=true;
+</script>
+</html>

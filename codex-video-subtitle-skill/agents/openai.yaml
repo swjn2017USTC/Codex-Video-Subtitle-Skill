@@ -1,0 +1,4 @@
+interface:
+  display_name: "Codex Video Subtitle Skill"
+  short_description: "电影双语字幕与画面翻译，逐项复听核图，交付离线复核索引和两版成片"
+  default_prompt: "用 $codex-video-subtitle-skill 给这部外语电影制作中文字幕和原语字幕，翻译画面文字，复核疑点并交付两版成片。"
