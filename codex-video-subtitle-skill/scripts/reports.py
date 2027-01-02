@@ -75,7 +75,11 @@ def copy_evidence(p,dest):
             path=e/key;path.parent.mkdir(exist_ok=True)
             shutil.copyfile(src,path)
     for sub in ('draft','review','final','batches'):
-        for f in (p/'work'/sub).glob('*.tsv'):
+        if (e/sub).is_symlink():raise ValueError('证据路径异常')
+        for stale in (e/sub).glob('*'):
+            if stale.suffix in ('.tsv','.json') and not (p/'work'/sub/stale.name).is_file():stale.unlink()
+        for f in (p/'work'/sub).glob('*'):
+            if f.suffix not in ('.tsv','.json'):continue
             (e/sub).mkdir(exist_ok=True)
             shutil.copyfile(f,e/sub/f.name)
     research=dest/'research';research.mkdir(exist_ok=True)
@@ -107,6 +111,7 @@ def notes(dest,research,m,events):
         if d['kind']=='screen':doc.append(f"| {clock(d['start'])} | {clean(d['ru'])} | {clean(d['zh'])} |")
     doc+=['','## 考证与复核','']
     doc.append('- [交互式复核索引](复核索引.html)')
+    if (dest/'典故导览.html').is_file():doc.append('- [交互式典故导览](典故导览.html)')
     for file,label in [('recheck.md','原声与原画逐条复核'),('context.md','影片、人物关系与史料来源'),('glossary.tsv','人名和术语表'),('screen.md','画面原帧、辨读及抽检'),('editor.md','校订说明'),('acoustic.md','局部频谱复核的原始记录')]:
         if (research/file).exists():doc.append(f'- [{label}](research/{file})')
     write(dest/'随片译注.md','\n\n'.join(doc[:doc.index('## 画面上的文字')+1])+'\n\n'+'\n'.join(doc[doc.index('## 画面上的文字')+1:])+'\n')
@@ -134,6 +139,9 @@ def reports(p,dest,events,alerts,m,result):
     lang='俄文' if m['language']=='ru' else '原文'
     version=result['version']
     overview=f"本版含 {c['dialogue']} 条对白，其中补入 {sum(d['id'].startswith('U') for d in events)} 条。另有 {c['screen']} 条画面翻译和 {c['note']} 条注释。"
+    if result.get('guide'):
+        overview+="可在[典故导览](典故导览.html)按主题检索。"
+        if result['guide']['routes']:overview+=f"另有 {result['guide']['routes']} 条导读线索。"
     review=result['recheck']
     stats='、'.join(f"{k} {v} 处" for k,v in review['counts'].items()) or '没有列入逐项复核的疑点'
     overview+=(f"成片前逐项复核对白 {review['dialogue']} 处，画面 {review['visual']} 处。{stats}。"
@@ -164,6 +172,8 @@ def reports(p,dest,events,alerts,m,result):
         x=v['video_pts'];a=v['audio_pts']
         counted=f"共解码 {v['decode']['frames']} 帧，" if 'frames' in v['decode'] else ''
         linesout.append(f"**{k.upper()}**　{v['video']} / {v['audio']}，{v['duration']} 秒，{v['bytes']/1e9:.3f} GB。音画全长解码通过，{counted}用时 {v['decode']['seconds']} 秒。逐一比较 {x['packets']} 个画面时间戳，最大偏差 {x['max_ms']} 毫秒。"+(f"原声包内容一致，{a['packets']} 个音频时间戳最大偏差 {a['max_ms']} 毫秒。" if a else '声音转为 AAC。'))
+    if 'av1_temporal_delimiter' in media:
+        linesout.append('MKV 封装省略了 AV1 时间单元分隔符。恢复分隔符后的视频流与原片 SHA-256 一致。对原片做反向处理后也与 MKV 视频流一致。')
     linesout+=['MKV 视频去封装后与原片内容一致。四轨字幕逐条提取核对起止、样式名和正文，三份字体附件逐字节核对通过。',
         f"硬字幕入点、出点共抽查 {len(result['entries'])} 个边界。时间戳和图像检测用于检查是否新增偏移。未逐句人工听校，也未全片核验口型。原始音画是否存在局部偏差仍以观看为准。",
         'IINA 静音实测四条软字幕轨的选择、关字幕和 MP4 打开成功。此项检查播放器状态，不据此认定全部显示效果。' if samples['iina'].get('ok') else 'IINA 实测未通过或未执行。'+samples['iina'].get('reason',''),

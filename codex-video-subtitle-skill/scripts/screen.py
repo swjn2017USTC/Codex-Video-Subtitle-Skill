@@ -5,6 +5,8 @@ import argparse
 from collections import deque
 import hashlib
 import json
+import os
+import sys
 from pathlib import Path
 import re
 import subprocess as sp
@@ -44,12 +46,15 @@ def read_output(p, stamps, errors):
             errors.append(line)
 
 
-def measure(video, out):
+def measure(video, out, fast_av1=False):
     """Analyze every decoded frame, reading display timestamps from the same decode."""
     stamps, errors = [], deque(maxlen=20)
     args = ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-threads", "5", "-copyts", "-i", str(video),
             "-map", "0:v:0", "-an", "-vf", f"scale={W}:{H}:flags=area,format=gray,showinfo=checksum=0",
             "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]
+    if fast_av1:
+        at = args.index("-i")
+        args[at:at] = ["-hwaccel", "videotoolbox", "-c:v", "av1"]
     p = sp.Popen(args, stdout=sp.PIPE, stderr=sp.PIPE, bufsize=W*H*8)
     monitor = threading.Thread(target=read_output, args=(p, stamps, errors))
     monitor.start()
@@ -95,6 +100,7 @@ def measure(video, out):
     finally:
         p.stdout.close()
         monitor.join()
+        p.stderr.close()
         p.wait()
     if p.returncode or not stats or len(stamps) != len(stats):
         raise RuntimeError((p.returncode, len(stamps), len(stats), list(errors)))
@@ -181,6 +187,59 @@ def choose(out, interval, head, tail, extra):
         for i in sorted(final)))
     print(f"{len(cuts)} shots, {len(picks)} raw candidates, {len(final)} selected")
 
+
+def extract_vt(film, video, out, info):
+    """Use the Apple AV1 decoder for the same source frames, checking every selected PTS."""
+    frames = [r for r in load(out / "frames.jsonl") if not (film / r["file"]).is_file()]
+    if not frames:
+        return
+    (out / "full").mkdir(exist_ok=True)
+    def predicate(rows):
+        if len(rows) == 1:
+            return f"eq(n,{rows[0]['frame']})"
+        i = len(rows)//2
+        return f"if(lt(n,{rows[i]['frame']}),{predicate(rows[:i])},{predicate(rows[i:])})"
+    filters = out / "pick-av1.filter"
+    filters.write_text("select='" + predicate(frames) + "',showinfo=checksum=0,format=bgr24")
+    args = ["ffmpeg","-nostdin","-nostats","-hide_banner","-xerror","-copyts",
+            "-hwaccel","videotoolbox","-c:v","av1","-i",str(video),
+            "-map","0:v:0","-an","-/vf",str(filters),"-fps_mode","passthrough",
+            "-f","rawvideo","pipe:1"]
+    stamps, errors = [], deque(maxlen=18)
+    p = sp.Popen(args, stdout=sp.PIPE, stderr=sp.PIPE, bufsize=2**20)
+    monitor = threading.Thread(target=read_output, args=(p, stamps, errors))
+    monitor.start()
+    shape = (info["height"], info["width"], 3)
+    size = int(np.prod(shape))
+    partial = []
+    try:
+        for j, row in enumerate(frames, 1):
+            raw = p.stdout.read(size)
+            if len(raw) != size:
+                raise ValueError((j, "incomplete AV1 extraction", list(errors)))
+            frame = np.frombuffer(raw, dtype=np.uint8).reshape(shape)
+            path = film / row["file"]
+            tmp = path.with_suffix(".partial.jpg")
+            if not cv2.imwrite(str(tmp), frame, [cv2.IMWRITE_JPEG_QUALITY, 93]):
+                raise OSError(tmp)
+            partial.append((tmp, path))
+            if j % 200 == 0:
+                print(f"decoded {j}/{len(frames)}", flush=True)
+        if p.stdout.read(1):
+            raise ValueError("extra frame")
+    finally:
+        p.stdout.close()
+        monitor.join()
+        p.stderr.close()
+        p.wait()
+    if p.returncode or len(stamps) != len(frames):
+        raise RuntimeError((p.returncode,len(stamps),len(frames),list(errors)))
+    for i, ((n, ms), row) in enumerate(zip(stamps, frames)):
+        if i != n or abs(ms-row["ms"]) > 3:
+            raise ValueError(("frame/PTS disagreement",i,n,ms,row))
+    for tmp, path in partial:
+        tmp.replace(path)
+    print(f"saved {len(frames)} frames")
 
 def extract(film, video, out):
     # Decode sequentially and keep only selected frames at the source resolution.
@@ -388,6 +447,8 @@ def main():
     film = args.film.resolve()
     manifest = film / "manifest.json"
     info = json.loads(manifest.read_text())["video"] if manifest.exists() else {}
+    fast_av1 = (sys.platform == "darwin" and os.environ.get("FILM_AV1_VT") == "1"
+                and not args.video and info.get("codec_name") == "av1")
     if not args.video and not info.get("path"):
         ap.error("Register the film first or specify --video")
     video = (film / (args.video or info["path"])).resolve()
@@ -403,11 +464,14 @@ def main():
         if marker.exists() and marker.read_text().strip() != sha:
             raise ValueError("Use an empty work/screen directory for a different source")
         marker.write_text(sha+"\n", encoding="utf-8")
-        measure(video, out)
+        measure(video, out, fast_av1)
     elif args.stage == "choose":
         choose(out, args.interval, args.head, args.tail, args.extra)
     elif args.stage == "extract":
-        extract(film, video, out)
+        if fast_av1:
+            extract_vt(film, video, out, info)
+        else:
+            extract(film, video, out)
     elif args.stage == "ocr":
         ocr(film, out, args.languages)
     elif args.stage == "sheets":

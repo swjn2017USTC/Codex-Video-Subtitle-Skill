@@ -100,12 +100,22 @@ def main():
     model=None
     for mode in (['pilot','main'] if a.mode=='both' else [a.mode]):
         ranges=load(out/'retry.json') if mode=='retry' else grid[mode]
+        import efficiency
+        hits=0
+        version=os.getenv('FILM_VERSION')
+        rolling=os.getenv('FILM_ROLLING')=='1' and mode=='main' and a.engine=='w'
+        if rolling:
+            from flow import Rolling
+            ready=Rolling(a.film)
         for i,(lo,hi) in enumerate(ranges):
+            if rolling and i:ready.advance(i,lo)
             path=out/mode/a.engine/f'{i:03}.json'
             left,right=max(0,lo-1840),min(length,hi+1840)
             sig=[key,a.lang,lo,hi,left,right,pins[models[a.engine]],'1']
             cached=existing(path,sig)
-            if cached and 'words' in cached and 'raw' in cached:continue
+            if cached and 'words' in cached and 'raw' in cached:
+                hits+=1
+                continue
             start=time.time()
             if a.engine=='p' and model is None:
                 from parakeet_mlx import from_pretrained
@@ -117,4 +127,6 @@ def main():
             if mode=='pilot' and a.lang=='ru' and core and not any('а'<=c.lower()<='я' for w in core for c in w[2]):
                 print('WARNING: check language of sample')
             put(path,dict(sig=sig,start=lo,end=hi,raw=raw,words=words,elapsed=elapsed))
+        if version:
+            with efficiency.span(a.film,version,'cache-asr-'+mode+'-'+a.engine,hits=hits,misses=len(ranges)-hits):pass
 if __name__=='__main__':main()

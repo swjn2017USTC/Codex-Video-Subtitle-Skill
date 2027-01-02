@@ -324,4 +324,10 @@ def advice(p, version, events):
             return '核对合稿并执行 recheck --finalize，生成复核索引'
     except (ValueError, OSError, KeyError) as e:
         return '需恢复 recheck '+str(e)
-    return '逐项复核已完成，抽看样片并进行 stage、publish、verify'
+    import allusions
+    try:
+        guide = allusions.prepare(p, read(p/'manifest.json'), events, version)
+    except ValueError as e:
+        return '对白与画面逐项复核已完成。请补齐典故导览资料。'+str(e)
+    extra = '，暂存后核对典故导览和上屏注释' if guide else ''
+    return '逐项复核已完成，抽看样片并进行 stage、publish、verify'+extra

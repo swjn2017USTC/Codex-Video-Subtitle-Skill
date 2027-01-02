@@ -5,7 +5,7 @@ from render import fontkey,FF
 from encode import export,segmented
 from checks import media_checks,transitions
 from audit import screen_check,check_speech,inspect_layout
-import player,screen
+import player,screen,efficiency
 
 def verify(dest,records):
     for name,h in records.items():
@@ -48,6 +48,7 @@ def release(p,num,commit=False):
     from recheck import require_ready
     from review_index import package
     version=f'v{num:03}'
+    efficiency.require_quality(p,version)
     base=p/'deliveries';base.mkdir(exist_ok=True)
     dest=base/('.building-'+version)
     if (base/version).exists():raise FileExistsError('版本已经存在，须另选编号')
@@ -59,6 +60,8 @@ def release(p,num,commit=False):
     events=assemble(p)
     # Complete the content review even on a direct publish or a cached encode.
     rows,review=require_ready(p,version,events,(m,v,a))
+    import allusions
+    guide=allusions.prepare(p,m,events,version)
     speech=check_speech(p,events)
     print(speech,flush=True)
     screen.audit(p,p/'work/screen',v)
@@ -71,16 +74,19 @@ def release(p,num,commit=False):
     key=fingerprint(p,files)
     receipt=p/'work/verify'/(version+'-media.json')
     previous=read(receipt) if receipt.exists() else {}
-    if previous.get('key')==key and verify(dest,previous['hashes']):
-        soft,hard=[dest/x for x in previous['videos']]
-        print('using verified export',flush=True)
-    else:
-        print('exporting',flush=True)
-        began=time.monotonic()
-        soft,hard=exporter(p,dest,events)
-        export_seconds=round(time.monotonic()-began,2)
-        assert soft.exists() and hard.exists()
-        write(receipt,dict(key=key,export_seconds=export_seconds,videos=[soft.name,hard.name],hashes=hashes(dest,[soft,hard,dest/'layout.jsonl',*(dest/'subtitles').rglob('*')])))
+    with efficiency.span(p,version,'export') as metric:
+        if previous.get('key')==key and verify(dest,previous['hashes']):
+            metric["hits"]=1
+            soft,hard=[dest/x for x in previous['videos']]
+            print('using verified export',flush=True)
+        else:
+            metric["misses"]=1
+            print('exporting',flush=True)
+            began=time.monotonic()
+            soft,hard=exporter(p,dest,events)
+            export_seconds=round(time.monotonic()-began,2)
+            assert soft.exists() and hard.exists()
+            write(receipt,dict(key=key,export_seconds=export_seconds,videos=[soft.name,hard.name],hashes=hashes(dest,[soft,hard,dest/'layout.jsonl',*(dest/'subtitles').rglob('*')])))
     alerts=inspect_layout(events,lines(dest/'layout.jsonl'),m)
     print('checking media, packets, tracks and fonts',flush=True)
     media_hashes=read(receipt)['hashes']
@@ -88,29 +94,35 @@ def release(p,num,commit=False):
     validated=p/'work/verify'/(version+'-validation.json')
     signature=dict(build=key,media=media_hashes,validator=fingerprint(p,['checks.py','film.py','release.py']))
     prior=read(validated) if validated.exists() else {}
-    if prior.get('signature')==signature and all(prior['media'][a]['decode'].get('frames')==prior['media'][a]['video_pts']['packets'] for a in ('mkv','mp4')):
-        media_result,entries=prior['media'],prior['entries']
-        assert [media_result[a]['decode']['sha256'] for a in ('mkv','mp4')]==pair
-        print('media and validation inputs unchanged',flush=True)
-    else:
-        media_result=media_checks(p,dest,soft,hard)
-        print('checking entry, exit and player',flush=True)
-        entries=transitions(v,hard,m,events)
-        assert [media_result[a]['decode']['sha256'] for a in ('mkv','mp4')]==pair
-        write(validated,dict(signature=signature,media=media_result,entries=entries))
+    with efficiency.span(p,version,'validate') as metric:
+        if prior.get('signature')==signature and all(prior['media'][a]['decode'].get('frames')==prior['media'][a]['video_pts']['packets'] for a in ('mkv','mp4')):
+            metric["hits"]=1
+            media_result,entries=prior['media'],prior['entries']
+            assert [media_result[a]['decode']['sha256'] for a in ('mkv','mp4')]==pair
+            print('media and validation inputs unchanged',flush=True)
+        else:
+            metric["misses"]=1
+            media_result=media_checks(p,dest,soft,hard)
+            print('checking entry, exit and player',flush=True)
+            entries=transitions(v,hard,m,events)
+            assert [media_result[a]['decode']['sha256'] for a in ('mkv','mp4')]==pair
+            write(validated,dict(signature=signature,media=media_result,entries=entries))
     check=p/'work/verify'/(version+'-samples.json')
     old=read(check) if check.exists() else {}
     config=p/'research/proofs.json'
     custom=read(config) if config.exists() else {}
-    if old.get('pair')==pair and old.get('config')==custom and old.get('iina',{}).get('ok') and verify(dest,old['stills']):
-        samples=old
-    else:
-        stamps=snapshots(dest,hard,events,m['video']['ms'],custom.get('times'))
-        try:
-            iina=player.run(soft,hard,check.parent,custom.get('player',min(424,m['video']['ms']/2500)))
-        except Exception as e:iina={'ok':False,'reason':str(e)}
-        samples=dict(pair=pair,config=custom,iina=iina,times=stamps,stills=hashes(dest,(dest/'stills').glob('*.jpg')))
-        write(check,samples)
+    with efficiency.span(p,version,'samples') as metric:
+        if old.get('pair')==pair and old.get('config')==custom and old.get('iina',{}).get('ok') and verify(dest,old['stills']):
+            metric["hits"]=1
+            samples=old
+        else:
+            metric["misses"]=1
+            stamps=snapshots(dest,hard,events,m['video']['ms'],custom.get('times'))
+            try:
+                iina=player.run(soft,hard,check.parent,custom.get('player',min(424,m['video']['ms']/2500)))
+            except Exception as e:iina={'ok':False,'reason':str(e)}
+            samples=dict(pair=pair,config=custom,iina=iina,times=stamps,stills=hashes(dest,(dest/'stills').glob('*.jpg')))
+            write(check,samples)
     # Recheck upstream revisions after potentially long encoding.
     assert events==assemble(p) and key==fingerprint(p,files)
     assert verify(dest,read(receipt)['hashes'])
@@ -118,11 +130,16 @@ def release(p,num,commit=False):
         raise ValueError('压制期间复核记录变动，请重新核对')
     package(p,dest,hard,m,version,rows)
     result=dict(version=version,recheck=review,export_seconds=read(receipt).get("export_seconds"),media=media_result,screen=scans,speech=speech,entries=entries,samples=samples,build=key,manifest=sha(p/'manifest.json'))
+    result['guide']=allusions.render(dest,guide)
     reports(p,dest,events,alerts,m,result)
+    if guide!=allusions.prepare(p,m,events,version) or read(dest/'research/guide.json')!=guide[0]:
+        raise ValueError('制作期间典故导览资料变动，请核对后重新暂存')
+    efficiency.report(p,version,dest)
     records=hashes(dest)
     write(dest/'files.json',dict(version=version,sha256=records))
     assert verify(dest,read(dest/'files.json')['sha256'])
     if commit:
+        efficiency.require_quality(p,version)
         dest=publish(base,dest,version)
     print('published' if commit else 'staged',dest,flush=True)
     return dest

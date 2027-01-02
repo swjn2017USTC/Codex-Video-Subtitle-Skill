@@ -47,7 +47,7 @@ def display(out, groups, preview=False):
                 ('suggestion','复核意见')] if key in obs and (key!='suggestion' or row['status']!='待裁定'))
             entries.append(dict(n=n, id=row['id'], key=f"{n}-{row['id']}",
                     voice=voice, title=row['title'], state=row['status'], notes=notes,
-                    decision=row['decision'], changes=row['new'], prior=[old] if old.get('zh') else [],
+                    decision=row['decision'], changes=row['new'], prior=row.get('prior',[old] if old.get('zh') else []),
                     problem=old.get('doubt') or old.get('reason',''), start=old['start'],
                     end=old['end'], pictures=pictures, listen=recordings))
     if len(parts) != len({p['n'] for p in parts}) or len(entries)!=len({x['key'] for x in entries}):

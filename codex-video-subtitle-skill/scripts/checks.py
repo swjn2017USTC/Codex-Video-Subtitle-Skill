@@ -4,10 +4,14 @@ from encode import segmented
 from render import FF
 import numpy as np,pysubs2,concurrent.futures
 from collections import Counter
-def streams(path,indices):
+def streams(path,indices,*,av1_td=None):
     args=['ffmpeg','-v','error','-nostdin','-i',path]
     for idx in indices:args+=['-map','0:'+str(idx)]
-    raw=subprocess.check_output(args+['-c','copy','-f','streamhash','-hash','sha256','-'],text=True)
+    args+=['-c','copy']
+    if av1_td:
+        assert av1_td in ('insert','remove')
+        args+=['-bsf:v','av1_metadata=td='+av1_td]
+    raw=subprocess.check_output(args+['-f','streamhash','-hash','sha256','-'],text=True)
     return [s.strip().split('=')[-1] for s in raw.strip().splitlines()]
 def pts(path,index):
     data=subprocess.check_output(['ffprobe','-v','error','-select_streams',str(index),'-show_entries','packet=pts_time','-of','csv=p=0',path])
@@ -21,13 +25,19 @@ def decode_stats(file):
     # A 24 fps null sink rounds two distinct timestamps near a cut to the same tick.
     # Do not add or drop pictures during validation. Check the actual decoded count too.
     t=time.monotonic()
-    cmd=['ffmpeg','-v','error','-xerror','-nostdin','-i',file,'-map','0:v:0','-map','0:a:0',
+    accel=[]
+    if sys.platform=='darwin' and os.environ.get('FILM_AV1_VT')=='1':
+        vs=track(probe(file),'video')
+        if (vs.get('codec_name'),vs.get('width'),vs.get('height'))==('av1',3840,2160):
+            accel=['-hwaccel','videotoolbox','-hwaccel_output_format','videotoolbox_vld','-c:v','av1']
+    cmd=['ffmpeg','-v','error','-xerror','-nostdin',*accel,'-i',file,'-map','0:v:0','-map','0:a:0',
          '-fps_mode:v','passthrough','-enc_time_base:v','1:1000000','-progress','pipe:1','-f','null','-']
     res=subprocess.run(cmd,capture_output=True)
     if res.returncode or res.stderr.strip():raise ValueError((file,res.returncode,res.stderr[-400:]))
     stats=dict(line.split(b'=',1) for line in res.stdout.splitlines() if b'=' in line)
     if stats.get(b'progress')!=b'end' or int(stats.get(b'frame',0))<=0:raise ValueError((file,stats))
-    return dict(seconds=round(time.monotonic()-t,2),frames=int(stats[b'frame']),full=True)
+    return dict(seconds=round(time.monotonic()-t,2),frames=int(stats[b'frame']),full=True,
+                decoder='av1-videotoolbox' if accel else 'ffmpeg-default')
 def decode(file):
     return decode_stats(file)['seconds']
 def cache_decode(path,cache):
@@ -87,7 +97,16 @@ def check_payload(p,dest,soft,hard,jobs):
             assert h[1]==originals[1],h
             at=compare_pts(pts(file,au['index']),audio)
         if file==soft:
-            assert h[0]==originals[0] and vs['codec_name']==m['video']['codec_name']
+            assert vs['codec_name']==m['video']['codec_name']
+            if vs['codec_name']=='av1' and h[0]!=originals[0]:
+                # Matroska strips the optional temporal delimiter. Prove the
+                # transformation in both directions against the unfiltered hashes.
+                restored=streams(soft,[vs['index']],av1_td='insert')[0]
+                stripped=streams(v,[vi],av1_td='remove')[0]
+                assert restored==originals[0] and stripped==h[0]
+                out['av1_temporal_delimiter']={'restored_sha256':restored,'stripped_sha256':stripped}
+            else:
+                assert h[0]==originals[0]
             out['tracks']=embedded(file,dest,info)
         else:
             assert vs['codec_name']=='h264' and not any(s['codec_type']=='subtitle' for s in info['streams'])

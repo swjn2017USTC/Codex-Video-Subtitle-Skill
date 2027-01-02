@@ -16,7 +16,7 @@ def closest(cues,starts,w):
         return max(0,x['raw_start']-t,t-x['raw_end'])
     idx=min(range(max(0,i-2),min(len(cues),i+2)),key=dist)
     return idx,dist(idx)
-def compare(p,engine,partial=False):
+def compare(p,engine,partial=False,limit=None):
     w=p/'work';r=w/'asr'
     mode='retry' if engine=='alt' else 'main'
     profile=read(r/'profile.json') if (r/'profile.json').is_file() else {'retry':'p'}
@@ -24,9 +24,11 @@ def compare(p,engine,partial=False):
     folder='alternate' if mode=='retry' else 'compare'
     cuts=read(r/'retry.json') if mode=='retry' else read(r/'timeline.json')[mode]
     count=next((i for i in range(len(cuts)) if not (r/mode/eng/f'{i:03}.json').exists()),len(cuts))
-    if not count:return
-    end=cuts[count-1][1]
-    other=tokens(p,eng,mode,partial)
+    if limit is not None:count=min(count,limit)
+    if not partial and count!=len(cuts):raise ValueError('识别片段尚未齐全')
+    if not count and partial:return
+    end=cuts[count-1][1] if count else 0
+    other=tokens(p,eng,mode,partial,count)
     cs=lines(w/'cues.jsonl')
     first=[d['raw_start'] for d in cs]
     linked=collections.defaultdict(list)
@@ -46,6 +48,7 @@ def compare(p,engine,partial=False):
             out[d['batch']]+=f"{int(d['id'][1:])}\t{text or '—'}\n"
     for b in {d['batch'] for d in cs}:
         if count==len(cuts) or max(d['end'] for d in cs if d['batch']==b)<end-2000:write(w/folder/(b+'.tsv'),out[b])
+    if partial:return
     extra=[]
     for i,row in enumerate(unmatched):
         extra.append(dict(id=f'X{i+1:04}',start=row[0][0],end=row[-1][1],text=' '.join(x[2] for x in row),words=[v[-1] for v in row]))

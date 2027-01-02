@@ -2,12 +2,12 @@
 import argparse,re,bisect,hashlib
 from pathlib import Path
 from film import read,lines,jsonl,write,sha,lock
-def tokens(p,engine,mode='main',partial=False):
+def tokens(p,engine,mode='main',partial=False,limit=None):
     root=p/'work/asr'
     tl=read(root/'timeline.json')
     cuts=tl[mode] if mode!='retry' else read(root/'retry.json')
     words=[]
-    for k,ab in enumerate(cuts):
+    for k,ab in enumerate(cuts[:limit]):
         file=root/mode/engine/f'{k:03}.json'
         if not file.is_file() and partial:break
         d=read(file)

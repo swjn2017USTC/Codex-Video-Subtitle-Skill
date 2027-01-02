@@ -2,7 +2,7 @@
 <html lang="zh-Hans">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; media-src 'self' file:; script-src 'unsafe-inline'; img-src 'self' file:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; media-src 'self' file: blob:; script-src 'unsafe-inline'; img-src 'self' file:">
 <title>@TITLE@ · @YEAR@　观影索引</title>
 <style>
 :root{color-scheme:dark;--gold:#ffda88;--mint:#aef1d7;--fog:#bfdeff;--cream:#fff4df;--dim:#a3b2c0;--rule:#ffffff1c;--back:#12181e}
@@ -50,8 +50,8 @@ nav button[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
 <article>
 <header><h1>@TITLE@</h1><span class="year">@YEAR@</span><span class="right">观影索引</span>@REVIEW@</header>
 <video id="movie" playsinline controls preload="metadata"></video>
-<div hidden id="notice">请将本页与原名 MP4 放在同一文件夹，使用本地浏览器打开。</div>
-<footer><button id="repeat">回退 5 秒</button><button id="speed">速度 1×</button><span class="right mobilehide">点击字幕可提前 1 秒回看</span><a href="@VIDEO@">打开 MP4 ↗</a></footer>
+<div hidden id="notice">可离线检索。选择匹配本版时码的本地视频后，点击字幕即可定位。</div>
+<footer><button id="repeat">回退 5 秒</button><button id="speed">速度 1×</button><span class="right mobilehide">点击字幕可提前 1 秒回看</span><button id="choose">选择本地视频</button><input hidden type="file" id="localFile" accept="video/*"></footer>
 </article>
 <aside>
 <div class="search"><input type="search" id="q" placeholder="查中文、原文、编号或译注" aria-label="全文检索" autocomplete="off"></div>
@@ -70,9 +70,10 @@ const rows=@DATA@, $=s=>document.querySelector(s), film=$('#movie'), list=$('#li
 const kinds={dialogue:'对白',screen:'画面',note:'译注',extra:'未上屏'};
 const clock=ms=>[ms/3600000,ms/60000%60,ms/1000%60].map(n=>String(Math.floor(n)).padStart(2,'0')).join(':');
 const keys=rows.map(r=>(clock(r[0])+' '+r.slice(2).join(' ')).toLowerCase());
+let pending=null, url=null;
 let shown=[], cursor=-1, mode='all', active=[], following=false;
 function seek(ms){
-  if(film.readyState===0){film.addEventListener('loadedmetadata',()=>seek(ms),{once:true});return;}
+  if(film.readyState===0){pending=ms;return;}
   film.currentTime=Math.max(0,ms/1000-1);
   film.play().catch(()=>{});
 }
@@ -112,7 +113,22 @@ function sync(){
   cursor=index;
 }
 film.onerror=()=>{$('#notice').hidden=false;};
+film.onloadedmetadata=()=>{
+  $('#notice').hidden=true;
+  if(pending!==null){let t=pending;pending=null;seek(t)}
+};
+$('#choose').onclick=()=>$('#localFile').click();
+$('#localFile').onchange=e=>{
+  const file=e.target.files[0];if(!file)return;
+  if(url)URL.revokeObjectURL(url);
+  url=URL.createObjectURL(file);film.src=url;
+};
+function locateTime(){
+  const t=location.hash.match(/^#t=(\d+(?:\.\d+)?)$/);
+  if(t)seek(Number(t[1])*1000);
+}
 film.src='@VIDEO@';film.ontimeupdate=sync;
+window.addEventListener('hashchange',locateTime);locateTime();
 const buttons=[...document.querySelectorAll('nav button')];
 buttons.forEach(b=>b.onclick=()=>{mode=b.dataset.mode;buttons.forEach(k=>k.setAttribute('aria-pressed',String(b===k)));render();});
 q.oninput=render;

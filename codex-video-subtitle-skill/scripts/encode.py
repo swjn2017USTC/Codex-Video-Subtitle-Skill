@@ -27,6 +27,7 @@ def encode(p,m,v,events,font,until=None):
     root=p/'work/parts';root.mkdir(exist_ok=True)
     sources=[video,fontkey(),sha(FF),sha(Path(__file__)),sha(ROOT/'scripts/render.py')]
     results=[]
+    hits=0
     for i,lo in enumerate(range(0,limit,CHUNK)):
         hi=min(lo+CHUNK,limit)
         if until and hi>until:break
@@ -35,7 +36,9 @@ def encode(p,m,v,events,font,until=None):
         key=key_for(sources,ass,lo,hi)
         out=dest/'video.mp4';stamp=dest/'receipt.json'
         results.append((out,hi-lo))
-        if valid(out,stamp,key):continue
+        if valid(out,stamp,key):
+            hits+=1
+            continue
         free=space(p)
         t=time.time()
         write(dest/'video.ass',ass)
@@ -54,6 +57,9 @@ def encode(p,m,v,events,font,until=None):
         tmp.replace(out)
         write(stamp,dict(key=key,start=lo,end=hi,frames=count,sha256=sha(out),free=free,elapsed=elapsed))
         print('part',i,hi,'ms',round(elapsed,1),'s',flush=True)
+    if os.getenv('FILM_VERSION'):
+        import efficiency
+        with efficiency.span(p,os.environ['FILM_VERSION'],'cache-segments',hits=hits,misses=len(results)-hits):pass
     return results
 def export(p,dest,events):
     m,v,a=media(p)

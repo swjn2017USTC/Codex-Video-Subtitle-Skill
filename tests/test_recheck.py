@@ -243,7 +243,18 @@ class Review(unittest.TestCase):
         self.enterContext(mock.patch.object(release.screen,'audit'))
         self.enterContext(mock.patch.object(release,'screen_check',return_value=screen))
         self.enterContext(mock.patch.object(release.player,'run',return_value={'ok':False,'reason':'test'}))
+        import allusions
+        with self.assertRaisesRegex(ValueError,'五类典故'):
+            release.release(p,1)
+        guide=dict(review={t:'合成静音测试片无此类典故' for t in allusions.THEMES},themes={})
+        write(p/'research/guide.json',guide)
         staged=release.release(p,1)
+        self.assertTrue((staged/allusions.PAGE).is_file())
+        self.assertIn('典故导览',recheck.advice(p,'v001',events))
+        self.assertEqual(flow.guide_spec(p),flow.guide_spec(staged))
+        guide['intro']='暂存后的导读修订'
+        write(p/'research/guide.json',guide)
+        self.assertNotEqual(flow.guide_spec(p),flow.guide_spec(staged))
         self.assertTrue((staged/review_index.PAGE).is_file())
         self.assertFalse((p/'deliveries/current').exists())
         # Even a verified cached pair cannot publish if a specialist note has disappeared.
@@ -254,6 +265,15 @@ class Review(unittest.TestCase):
         write(self.note('U0001'),note)
         with mock.patch('timed.export',side_effect=AssertionError('unexpected repeat encode')):
             out=release.release(p,1,True)
+        self.assertIn(guide['intro'],(out/allusions.PAGE).read_text())
+        metrics=read(out/'效率报告.json')
+        self.assertEqual(metrics['stages']['export']['hits'],1)
+        self.assertEqual(metrics['stages']['validate']['hits'],1)
+        self.assertIn('效率报告.md',read(out/'files.json')['sha256'])
+        self.assertIsNone(metrics['version_usage']['quota'])
+        self.assertIn(allusions.PAGE,read(out/'files.json')['sha256'])
+        for name in ('观影索引.html','随片译注.md','验收报告.md'):
+            self.assertIn(allusions.PAGE,(out/name).read_text())
         flow.check(p)
         self.assertEqual((p/'deliveries/current').resolve(),out)
         report=read(out/'验收报告.json')

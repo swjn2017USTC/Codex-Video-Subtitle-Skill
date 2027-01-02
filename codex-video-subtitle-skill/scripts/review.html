@@ -2,7 +2,7 @@
 <html lang="zh-Hans"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src file:; media-src file:; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src file:; media-src file: blob:; connect-src 'none'">
 <title>原声与原画复核</title>
 <style>
 :root{--bg:#141618;--panel:#1c1f21;--line:#33383b;--dim:#acb5b9;--ink:#eceae1;--gold:#edc687;--blue:#b0d0e9;--green:#a9d4be;--serif:"Songti SC","STSong",serif}
@@ -29,6 +29,7 @@ main{display:grid;max-width:1650px;margin:auto;grid-template-columns:minmax(310p
 <div class="body">
 <div class="column"><div class="movie"><video playsinline controls preload="metadata" aria-label="本版成片"></video>
 <div class="flex controls"><button id="jump">回到此处</button><button id="back">退 2 秒</button><button id="forward">进 2 秒</button><button id="pace" aria-pressed="false">半速</button><span id="stamp" class="num"></span></div>
+<div id="recover" hidden><p id="offline">本机保留复核记录和时码。选择对应分部的视频即可定位。</p><button id="choose">选择本部视频</button><input hidden type="file" id="localFile" accept="video/*"></div>
 <div id="listen" class="listen"></div></div>
 <div class="pictures"><div class="picbar"><select id="choices" aria-label="图像证据"></select><button id="picseek" hidden>定位此帧</button><a id="full" href="#" target="_blank" rel="noopener">查看大图 ↗</a></div><a id="zoom" href="#" target="_blank" rel="noopener"><img id="shot" alt=""></a><div id="supplements"></div></div></div>
 <div class="text" id="text"></div>
@@ -59,6 +60,21 @@ let items=[],current=null,part=null,seekTo=null;
 const index=entries.map(e=>[e.id,e.title,label(e.n),ts(e.start),e.problem,e.decision,e.state,e.notes,...e.pictures.map(p=>p[0]),...[...e.prior,...e.changes].flatMap(c=>[c.id,c.zh,c.ru,c.doubt])].join(' ').toLowerCase());
 function stop(){document.querySelectorAll('audio,video').forEach(p=>p.pause())}
 document.addEventListener('play',e=>document.querySelectorAll('audio,video').forEach(p=>{if(p!==e.target)p.pause()}),true);
+const localVideos=new Map();
+function showOffline(){
+  if(preview)return;
+  $('#recover').hidden=false;
+  $('#offline').textContent=label(part)+'　可离线阅读复核记录，选择本部视频即可定位。';
+}
+$('#choose').onclick=()=>$('#localFile').click();
+$('#localFile').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(localVideos.has(part))URL.revokeObjectURL(localVideos.get(part));
+  const url=URL.createObjectURL(f);
+  localVideos.set(part,url);
+  player.src=url;player.load();seek(current.start);
+};
+player.onerror=showOffline;
 function seek(t,lead=1100){
   stop();seekTo=Math.max(0,(t-lead)/1000);
   if(player.readyState>=1){player.currentTime=seekTo;seekTo=null}
@@ -102,7 +118,14 @@ function show(i,scroll=false,target=null){
  $('#meta').textContent=label(e.n)+'　'+e.id+'　'+ts(e.start)+' – '+ts(e.end);
  $('#prev').disabled=i===0;$('#next').disabled=i>=items.length-1;
  $('#prev').onclick=()=>show(i-1,true);$('#next').onclick=()=>show(i+1,true);
- if(!preview && part!==e.n){part=e.n;player.style.aspectRatio=film(part).ratio;player.src=film(part).movie;player.load();$('#pace').setAttribute('aria-pressed','false');player.playbackRate=1}
+ if(!preview && part!==e.n){
+   part=e.n;player.style.aspectRatio=film(part).ratio;
+   $('#localFile').value='';$('#recover').hidden=true;
+   if(localVideos.has(part))showOffline();
+   const src=localVideos.get(part)||film(part).movie;
+   if(src)player.src=src;else{player.removeAttribute('src');showOffline()}
+   player.load();$('#pace').setAttribute('aria-pressed','false');player.playbackRate=1;
+ }
  if(!preview)seek(e.start);
  $('#listen').replaceChildren();
  for(const [name,f] of e.listen){let l=el('label','',name);let a=el('audio');a.controls=true;a.preload='metadata';a.src=f;l.append(a);$('#listen').append(l)}

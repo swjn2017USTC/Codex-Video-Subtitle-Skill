@@ -55,6 +55,9 @@ def assemble(p,preview=False):
     cues=lines(work/'cues.jsonl');reviews=[];ds=[]
     edits={x['id']:x for x in optional(r/'edits.jsonl')}
     assert len(edits)==len(optional(r/'edits.jsonl'))
+    from dispatch import Index,require_complete
+    if not preview:require_complete(p)
+    idx_cache=Index(p)
     for b in sorted({x['batch'] for x in cues}):
         ids=[d for d in cues if d['batch']==b]
         key=hashlib.sha256((sha(p/'manifest.json')+str(ids)).encode()).hexdigest()[:12]
@@ -62,7 +65,7 @@ def assemble(p,preview=False):
         stage=next((s for s in ['final','review','draft'] if (work/s/(b+'.tsv')).is_file()),None)
         if preview and not stage:continue
         if not preview and stage not in ['final','review']:raise ValueError('待交叉审校 '+b)
-        records=verified(p,b,stage)
+        records=verified(p,b,stage,idx_cache)
         assert list(records[stage][1])==[int(i['id'][1:]) for i in ids]
         for d in ids:
             idx=int(d['id'][1:])

@@ -130,7 +130,9 @@ def init(a):
                 old,_,_=media(p)
                 if old['language']!=a.lang:raise ValueError('不同语言，请另建版本')
                 prepare(p);print(p);return
-            a.video=download(a.url,p,a.lang)
+            from efficiency import span
+            with span(p,'v001','download','transfer'):
+                a.video=download(a.url,p,a.lang)
         if not a.video:raise ValueError('缺少画面')
         for typ,src in [('video',a.video),('audio',a.audio or a.video)]:
             if manifest.exists() and sha(src.expanduser())!=read(manifest)[typ]['sha256']:raise ValueError('不同片源，请使用 --edition')
@@ -150,6 +152,7 @@ def init(a):
                 old=read(path)
                 if path.parent!=p and not a.edition and all(old[k]['sha256']==m[k]['sha256'] for k in ('audio','video')):raise ValueError('相同片源已登记 '+old['id'])
             write(manifest,m)
+            write(p/'work/strict-review','1')
         prepare(p)
     print(p)
 def status(p):

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:; base-uri 'none'; form-action 'none'">
+<title>典故导览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f2e8;color:#242820;font:17px/1.7 system-ui;overflow-wrap:anywhere}
+header{background:#17372f;color:#ffefd2;border-top:5px solid #b7492a}
+section,main,nav>div,aside{max-width:900px;margin:auto;padding:1.25rem}
+h1,h2{font-family:Songti SC,serif;line-height:1.4;margin:.45em 0}
+h1{font-size:clamp(26px,5vw,42px)}h2{font-size:1.26rem}
+p{margin:.5em 0;white-space:pre-line}small,footer{font-size:.88rem}details{margin-top:.7em}summary,button{cursor:pointer}
+a{color:#884025;text-underline-offset:3px}header a{color:#ffe2a8}header ol{padding-left:1.5em}li{margin:.3em 0}
+nav{position:sticky;top:0;background:#fffdf7;box-shadow:0 1px 6px #243e3120}
+nav>div{padding-block:.7rem}.row{display:flex;gap:.45rem;flex-wrap:wrap;align-items:center}
+input,button{font:inherit;font-size:.94rem;padding:.38em .75em;color:#17483b;background:transparent;border:1px solid #bccbc0;border-radius:.5rem;max-width:100%}
+input[type=search]{flex:1;min-width:8rem;background:white}button:hover,button[aria-pressed=true]{background:#215344;color:white}
+#filters{margin-top:.5rem}#count{font-size:.88rem;color:#536354}
+article{background:#fffefa;padding:1rem 1.25rem;border-radius:.7rem;border-left:4px solid #7e9e87;margin-bottom:1rem}
+article:target,article.focus{border-color:#ac4323;background:#fff9eb}
+footer{border-top:1px solid #e6e5d9;color:#606456;padding-top:.5rem}
+.time{color:#903815;border-color:#cfaa91;font-variant-numeric:tabular-nums}
+.tag{color:#30604d;font-size:.86rem}aside{padding-bottom:0}video{display:block;width:100%;max-height:45vh;background:#152520;margin-bottom:.4em}
+@media(max-width:550px){section,main,nav>div,aside{padding-inline:.8rem}button{font-size:.85rem}article{padding:.85rem}.row{gap:.3rem}}
+@media(max-height:520px){nav{position:static}}
+</style>
+<header><section>
+<small id="edition"></small><h1 id="title"></h1>
+<p id="intro"></p><p id="summary"></p>
+<details id="routes" hidden><summary>沿线索读这部电影</summary></details>
+<details id="refs" hidden><summary>出处与版本</summary></details>
+</section></header>
+<nav><div>
+<div class="row"><input id="q" type="search" aria-label="检索典故" placeholder="查词语、编号、时间或出处"><button id="reset">重置</button><span id="count" role="status"></span></div>
+<div id="filters" class="row"></div>
+</div></nav>
+<aside id="player">
+<details id="choose"><summary>对照本地成片</summary>
+<p>选择同版 MP4 后点击时间码，从注释前四秒回看。视频仅在本页打开，关闭后需重新选择。</p>
+<input type="file" id="file" accept="video/*" aria-label="选择同版视频"></details>
+<div id="screen" hidden><video controls playsinline></video><button id="close">关闭视频</button></div>
+<small id="message" role="status"></small>
+</aside>
+<main><p id="empty" hidden></p><div id="cards"></div></main>
+<script type="application/json" id="data">@GUIDE@</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), data=JSON.parse($('data').textContent);
+const items=data.notes, total=items.length, video=document.querySelector('video');
+function add(parent,tag,s,cls){
+  const el=document.createElement(tag);
+  if(cls)el.className=cls;
+  el.textContent=s;
+  parent.append(el);
+  return el;
+}
+function reference(el,s){
+  for(const part of s.split(/(https?:\/\/[^\s，、；。<>"]+)/gu)){
+    if(/^https?:\/\//u.test(part)){
+      const a=add(el,'a',part);a.href=part;a.target='_blank';a.rel='noopener noreferrer';
+    }else el.append(part);
+  }
+}
+function clock(ms){
+  const s=Math.floor(ms/1000);
+  return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,'0')).join(':')+'.'+String(ms%1000).padStart(3,'0');
+}
+document.title=$('title').textContent=data.title+' · 典故导览';
+$('edition').textContent=data.edition;
+$('intro').textContent=data.intro;
+$('summary').textContent=total+' 条随片译注，含剧情细节。按本版时间排列，同一条可属于多个主题。';
+if(data.references){$('refs').hidden=false;reference(add($('refs'),'p',''),data.references)}
+const byId=new Map(items.map(n=>[n.id,n]));
+for(const route of data.routes){
+  $('routes').hidden=false;
+  add($('routes'),'strong',route.title);
+  const ol=add($('routes'),'ol','');
+  for(const id of route.ids){
+    const n=byId.get(id), a=add(add(ol,'li',''),'a',clock(n.start)+'　'+n.zh);
+    a.href='#'+id;a.onclick=()=>jump(id);
+  }
+}
+let url='', pending=null, active='全部';
+function seek(){
+  if(pending===null || !url || video.readyState<1)return;
+  if(pending>=video.duration){$('message').textContent='时间超出视频长度，请选择同版成片。';return}
+  video.currentTime=Math.max(0,pending-4);
+  $('message').textContent='注释出现于 '+clock(Math.round(pending*1000))+'，按播放键回看。';
+  pending=null;
+}
+video.onloadedmetadata=seek;
+video.onerror=()=>{$('message').textContent='浏览器无法播放该文件，请换用同版 MP4。'};
+function detach(){
+  video.pause();video.removeAttribute('src');video.load();
+  if(url)URL.revokeObjectURL(url);
+  url='';$('screen').hidden=true;$('message').textContent='';
+}
+$('close').onclick=()=>{detach();pending=null;$('file').value=''};
+$('file').onchange=()=>{
+  const f=$('file').files[0];if(!f)return;
+  detach();url=URL.createObjectURL(f);video.src=url;$('screen').hidden=false;
+};
+function reveal(el){
+  const top=document.querySelector('nav').getBoundingClientRect().height+10;
+  window.scrollBy(0,el.getBoundingClientRect().top-top);
+}
+function locate(n){
+  pending=n.start/1000;
+  if(!url){$('choose').open=true;$('message').textContent='已选 '+clock(n.start)+'，请先选择同版视频。'}
+  else seek();
+  reveal($('player'));
+}
+for(const n of items){
+  const card=add($('cards'),'article','');card.id=n.id;
+  const row=add(card,'div','','row');
+  const b=add(row,'button',clock(n.start),'time');b.onclick=()=>locate(n);
+  const a=add(row,'a',n.id);a.href='#'+n.id;a.onclick=()=>jump(n.id);
+  add(row,'span',n.tags.join(' · '),'tag');
+  add(card,'h2',n.zh);add(card,'p',n.explanation);
+  reference(add(card,'footer','出处　'),n.source);
+  n.search=card.textContent.toLowerCase();
+}
+const filters=new Map();
+for(const [t,v] of Object.entries({'全部':total,...data.counts})){
+  const b=add($('filters'),'button',t+' '+v);
+  b.onclick=()=>{active=t;filter();reveal($('player'))};filters.set(t,b);
+}
+function filter(){
+  const words=$('q').value.trim().toLowerCase().split(/\s+/u);
+  let hits=0;
+  for(const n of items){
+    const show=(active==='全部'||n.tags.includes(active))&&words.every(w=>n.search.includes(w));
+    $(n.id).hidden=!show;if(show)hits++;
+  }
+  for(const [t,b] of filters)b.setAttribute('aria-pressed',String(active===t));
+  $('count').textContent=hits+' / '+total;
+  $('empty').hidden=!!hits;
+  $('empty').textContent=total?'未找到相符条目，请换个词或重置筛选。':'已核查五类线索，本版没有需要上屏的译注。';
+}
+function clearFilters(){active='全部';$('q').value='';filter()}
+function jump(id){
+  if(!byId.has(id))return;
+  clearFilters();requestAnimationFrame(()=>reveal($(id)));
+}
+$('player').hidden=!total;
+$('reset').onclick=()=>{clearFilters();reveal($('player'))};
+$('q').oninput=()=>{filter();reveal($('player'))};
+window.addEventListener('hashchange',()=>jump(location.hash.slice(1)));
+filter();jump(location.hash.slice(1));
+</script>
+</html>

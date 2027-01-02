@@ -68,6 +68,7 @@ f="films/$id"
 "$py" "$skill/scripts/flow.py" next "$id"
 ```
 
+- 默认并行识别并滚动比对。资源紧张时给 `recognize` 加 `--conservative`，按相同标准串行执行。识别未完成时仅处理证据已齐、能取得任务票据的批次。
 - `prepare` 固定 16 kHz 单声道 PCM 仅供识别。`asr.py` 先做语音活动检测，保留头中尾样段、带上下文的主切和 47.5 秒复切。`p` 为 Parakeet，`w` 为 Whisper。实际引擎见 `work/asr/profile.json`。`cues.py` 切句分批，`compare.py` 输出逐词归属、差异、孤立词组与未覆盖声音。`focus.py "$f" 2527000-2539000 --engines pw` 可另做增益归一的局部复识。
 - `flow.py` 的 `DUAL` 是当前两模型路线。其余语言默认 Whisper 主切加复切，比较文件中的同一主稿不能充当第二模型证据。另行核实语种支持，有合适本机方案时增加独立对照，缺口写入报告。`ru` 字段在工程中始终表示原声语言正文。
 - 资料子智能体独立联网核查片名版本、主创、改编、人物职务与关系、时代制度、称谓与行业词。写 `research/context.md` 和 `glossary.tsv`。列来源链接、冲突及影响的台词，片厂和原始材料优先。检索用公开线索。外部对白和剧本仅供核对，不能据此补造本片听不清的话。
@@ -99,13 +100,20 @@ f="films/$id"
 
 1. 按 `work/batches/NN.tsv` 分配。文件首行有批次标识和时间范围，正文为序号、持续秒数、主稿。实际起止毫秒见 `work/cues.jsonl`。提供 `work/alternate/NN.tsv` 的复切差异、`work/compare/NN.tsv` 的模型差异、邻批上下文、人物表、画面和考证。批次边缘须读完相邻场景。子智能体只写指定阶段和批号。
 2. 翻译者先校定原文再译。审校者先独立判断原文难点，再逐条比对初译。检查主体、人员职务、敬称变化、金额、否定、反讽、重复、打断和跨场呼应。约定每位实际参与者一个唯一的 ASCII 标识。不得用改名模拟独立角色。
-3. 每行用 `序号 中文|校定原文|疑点|理由`。首个空格分开序号，竖线分隔其余字段。空字段或 `-` 继承上游，疑点栏 `!` 表示经核实后清除。`[SKIP]` 须填疑因。初译须全批，审校真正逐条读完后可只提交改动，未列项记为通过。不要在正文嵌 ASS 命令。把各自提交稿存到本片 `work/inbox` 等独立位置。
-4. 下例中 `actor` 与 `input` 必须取自实际提交方。`submit.py` 绑定上游文件摘要，重写会留历史。按 `draft → review → final` 依次提交，第三轮仅用于所需批次。`research/require-final.json` 可指定需第三轮复核的批号数组。上游重交后重新审查下游。
+3. 每行用 `序号 中文|校定原文|疑点|理由`。首个空格分开序号，竖线分隔其余字段。空字段或 `-` 继承上游，疑点栏 `!` 表示经核实后清除。`[SKIP]` 须填疑因。初译须全批，审校真正逐条读完后可只提交改动，用 `--covered` 确认实际审过的全部编号，含未改项。不要在正文嵌 ASS 命令。把各自提交稿存到本片 `work/inbox` 等独立位置。
+4. 先按[分批协作规程](efficiency.md)获取本批本阶段的任务包。`stage` 依次为 `draft`、`review` 和按需执行的 `final`。`research/require-final.json` 可指定需第三轮复核的批号数组。每轮开工前把任务包中的 `ticket` 保存到对应任务记录，不要提交时临时生成。`actor` 为真实角色的唯一代号，`input` 为该角色提交的稿件。审校改动每行都要填理由。
 
 ```sh
+v=v001
 batch=01
 key=$(awk 'NR==1 {print $2}' "$f/work/batches/$batch.tsv")
-"$py" "$skill/scripts/submit.py" "$f" "$stage" "$batch" "$key" "$actor" < "$input"
+"$py" "$skill/scripts/dispatch.py" "$f" "$v" "$stage" "$batch"
+# 完成对应工作后，用开工时保存的 ticket 提交
+if [ "$stage" = draft ]; then
+  "$py" "$skill/scripts/submit.py" "$f" "$stage" "$batch" "$key" "$actor" --ticket "$ticket" < "$input"
+else
+  "$py" "$skill/scripts/submit.py" "$f" "$stage" "$batch" "$key" "$actor" --ticket "$ticket" --covered "$covered" < "$input"
+fi
 ```
 
 主对话在 `research` 整理以下增量文件，均用全片时钟。变更前将旧判断另存。查完所有孤立词组和音段，逐条检查目标编号与实际时段是否相符。资料不足的保守翻译并显式留疑。
@@ -116,6 +124,8 @@ key=$(awk 'NR==1 {print $2}' "$f/work/batches/$batch.tsv")
 | `additions.jsonl` | 补入对白，`id,start,end,ru,zh,doubt,evidence`。编号用 U，时间固定。 |
 | `edits.jsonl` | 每个 D 限一行，含 `id,expected,reason`。expected 为上一轮原文，可追加 `ru,zh,doubt,start,end,fixed`。精确时间设 fixed 为 true。 |
 | `notes.jsonl` | `id,start,end,zh,ru,source,explanation`。编号用 N，原文字段留空。必须有可信来源，短注首现，长说明入随片译注。 |
+
+每部都要按[译注与典故导览](allusions.md)核对五类典故并编写 `research/guide.json`。暂存后核对 `典故导览.html` 和上屏短注，检查有无错引及误读。只改导览也须检查暂存版本。
 
 ## 5　样片、成片前逐项复核与交付
 
@@ -148,6 +158,7 @@ key=$(awk 'NR==1 {print $2}' "$f/work/batches/$batch.tsv")
 - 样片编号从零起，按 `work/asr/timeline.json` 的 pilot 实际窗口调整，短片可能只有 0。预览不能代替全片审核。`pilot.py` 优先读正式合稿，修订时先生成同期合稿，再复查样片。
 - 检查亮景、暗景、移动、人脸、字密处、关键文书和字幕同屏。中文 9 字/秒、16 字/行，原文 17 字符/秒、42 字符/行为起始提醒。检查上下栏合计阅读量。精简译注优先，避免删去关键事实。对白两行下置，画面金色宋体，注释顶部浅绿。字库缺字时更换有嵌入许可的字体并核对授权文件。`FILM_ORIGINAL_FONT` 可切换原文单字库，其他书写系统特别是复杂塑形需另测。
 - 暂存目录是 `deliveries/.building-v001`。检查报告、清单、字体、完整解码、独立字幕回读、时间戳、分段接缝和播放器显示。若已有 IINA 实例，自动测试会跳过，保留用户窗口，另用可用的解码器核对并注明范围。未逐句实际听核或未验证口型的要分别披露。
+- 对于 AV1 视频，若 MKV 封装省略时间单元分隔符，分别恢复和移除分隔符，双向验证视频流摘要，同时核验显示时码。在兼容的 Mac 和 FFmpeg 上可试用 `FILM_AV1_VT=1` 启用部分 AV1 硬件解码路径。先验证样片与时间戳，失败时取消设置并重新验证。
 - 符合分段条件的 25 fps 片源按 40 毫秒对齐，每 80 秒一段。明细见 `work/parts`。其他帧率按片源时基保留每帧显示时间和原始起点。Mac 可用 VideoToolbox 时采用整片硬件编码，失败回退到软件，也可用 `FILM_CPU=1` 指定软件。检查逐帧时间差及字幕出入点前后各两帧。全长解码用 `-fps_mode:v passthrough -enc_time_base:v 1:1000000`，保留相邻末帧的短间隔，并核对实际解码帧数和原片显示时间戳数量。若调试时更改了检查代码，旧任务退出后重新运行同版本 `stage`，让新进程重读校验逻辑。验收缓存绑定输入、成片、字幕、字体、检查程序和解码记录，发布时重核文件内容。变帧率、大幅非零起点、多流或新片特殊封装先试样段，适配检查后再交付。不要放宽校验来掩盖错位。
 
 ```sh

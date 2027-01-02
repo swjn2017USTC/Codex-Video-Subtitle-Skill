@@ -13,6 +13,10 @@ def command(m,v,a,out,hardware):
     num,den=map(int,m['video']['time_base'].split('/'))
     assert num>0 and den>0
     cmd[k:k]=['-fps_mode','passthrough','-enc_time_base:v',f'{num}:{den}','-video_track_timescale',str(den)]
+    if (hardware and sys.platform=='darwin' and os.environ.get('FILM_AV1_VT')=='1'
+            and m['video'].get('codec_name')=='av1'):
+        j=cmd.index('-i')
+        cmd[j:j]=['-hwaccel','videotoolbox','-c:v','av1']
     return cmd
 def export(p,dest,events):
     m,v,a=media(p)

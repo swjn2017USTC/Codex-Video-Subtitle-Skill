@@ -5,6 +5,23 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'codex-video-subtitle-
 import film,submit,encode,release,checks,flow
 from film import *
 
+class AV1Remux(unittest.TestCase):
+    def test_temporal_delimiters_and_timing(self):
+        encoders=subprocess.check_output(['ffmpeg','-hide_banner','-encoders'],text=True)
+        if 'libsvtav1' not in encoders:
+            self.skipTest('requires libsvtav1 to synthesize the input')
+        with tempfile.TemporaryDirectory() as tmp:
+            source=Path(tmp)/'source.ivf'
+            soft=Path(tmp)/'video.mkv'
+            cmd=['ffmpeg','-nostdin','-v','error']
+            subprocess.run(cmd+['-f','lavfi','-i','testsrc2=size=128x128:rate=8:duration=1',
+                '-c:v','libsvtav1','-preset','12',source],check=True,capture_output=True)
+            subprocess.run(cmd+['-i',source,'-c','copy',soft],check=True)
+            self.assertEqual(checks.streams(source,[0]),checks.streams(soft,[0],av1_td='insert'))
+            self.assertEqual(checks.streams(soft,[0]),checks.streams(source,[0],av1_td='remove'))
+            self.assertEqual(checks.pts(source,0).tolist(),checks.pts(soft,0).tolist())
+
+
 class InsertPlacement(unittest.TestCase):
     def test_position_and_tracks(self):
         from render import compose
@@ -111,12 +128,15 @@ class Local(unittest.TestCase):
     def test_chain(self):
         p=self.base;f=p/'work/batches/01.tsv'
         write(f,'# abc 00\n1\t1\tДа.\n2\t2\tНет.\n')
-        def accept(role,agent,src):submit.submit(p,role,'01','abc',agent,src)
+        write(p/'work/alternate/01.tsv','')
+        write(p/'work/compare/01.tsv','')
+        def accept(role,agent,src):
+            submit.submit(p,role,'01','abc',agent,src,ticket=submit.Index(p).ticket('01',role),covered='1-2')
         self.assertRaises(ValueError,accept,'draft','one','1 是')
         self.assertRaises(ValueError,accept,'draft','one','1 是\n1 否')
         accept('draft','one','1 是\n2 否')
         self.assertRaises(ValueError,accept,'review','one','')
-        accept('review','two','2 不是')
+        accept('review','two','2 不是|||语境')
         submit.verified(p,'01')
         accept('draft','one','1 对\n2 否')
         self.assertRaises(AssertionError,submit.verified,p,'01')
